@@ -6,6 +6,9 @@ spring:
     name: order-service
   profiles:
     default: local
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
   data:
     web:
       pageable:
@@ -27,3 +30,17 @@ jwt:
   secret: ${JWT_SECRET}
 services:
   user-url: ${USER_SERVICE_URL:http://localhost:8080}
+  user-connect-timeout: ${USER_SERVICE_CONNECT_TIMEOUT:2s}
+  user-read-timeout: ${USER_SERVICE_READ_TIMEOUT:3s}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      userService:
+        sliding-window-size: ${USER_SERVICE_CB_SLIDING_WINDOW_SIZE:10}
+        minimum-number-of-calls: ${USER_SERVICE_CB_MINIMUM_NUMBER_OF_CALLS:5}
+        failure-rate-threshold: ${USER_SERVICE_CB_FAILURE_RATE_THRESHOLD:50}
+        wait-duration-in-open-state: ${USER_SERVICE_CB_WAIT_DURATION_IN_OPEN_STATE:20s}
+        permitted-number-of-calls-in-half-open-state: ${USER_SERVICE_CB_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE:2}
+        ignore-exceptions:
+          - org.springframework.web.client.HttpClientErrorException

@@ -37,3 +37,5 @@ build/
 /mvnw.cmd
 /.mvn/
 .DS_Store
+*.log
+logs/

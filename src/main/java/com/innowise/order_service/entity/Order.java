@@ -82,6 +82,7 @@ public class Order extends BaseEntity {
                 retained.add(requested);
             } else {
                 existing.setQuantity(requested.getQuantity());
+                existing.setUnitPrice(requested.getUnitPrice());
                 retained.add(existing);
             }
         }

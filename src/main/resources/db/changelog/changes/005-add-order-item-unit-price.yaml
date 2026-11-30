@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-add-order-item-unit-price
+      author: nikita
+      changes:
+        - addColumn:
+            tableName: order_items
+            columns:
+              - column:
+                  name: unit_price
+                  type: NUMERIC(10,2)

@@ -6,12 +6,14 @@ import com.innowise.order_service.dto.OrderItemRequest;
 import com.innowise.order_service.dto.OrderResponse;
 import com.innowise.order_service.dto.UpdateOrderRequest;
 import com.innowise.order_service.dto.UserInfo;
-import com.innowise.order_service.entity.Item;
 import com.innowise.order_service.entity.Order;
-import com.innowise.order_service.entity.OrderItem;
 import com.innowise.order_service.entity.OrderStatus;
+import com.innowise.order_service.exception.InactiveBuyerException;
+import com.innowise.order_service.exception.OrderAccessDeniedException;
+import com.innowise.order_service.exception.OrderConflictException;
+import com.innowise.order_service.exception.OrderNotFoundException;
+import com.innowise.order_service.exception.OrderValidationException;
 import com.innowise.order_service.mapper.OrderMapper;
-import com.innowise.order_service.repository.ItemRepository;
 import com.innowise.order_service.repository.OrderRepository;
 import com.innowise.order_service.repository.specification.OrderSpecifications;
 import com.innowise.order_service.security.OrderPrincipal;
@@ -21,16 +23,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -38,36 +36,37 @@ import java.util.Set;
 @Transactional(readOnly = true)
 public class OrderService {
 
-    private static final BigDecimal TOTAL_PRICE_LIMIT = new BigDecimal("10000000000");
     private static final Set<String> SORT_FIELDS =
             Set.of("id", "userId", "status", "totalPrice", "createdAt", "updatedAt");
 
     private final OrderRepository orderRepository;
-    private final ItemRepository itemRepository;
     private final OrderMapper orderMapper;
     private final UserServiceClient userServiceClient;
+    private final OrderWriter orderWriter;
     private final AuditingHandler auditingHandler;
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrderResponse create(CreateOrderRequest request, OrderPrincipal caller) {
         UserInfo user = userServiceClient.getByEmail(request.email(), caller.token());
         requireAccess(user.id(), caller);
+        if (!user.active()) {
+            throw new InactiveBuyerException();
+        }
 
-        Order order = new Order(user.id(), orderMapper.toSnapshot(user));
-        setItems(order, request.items());
-        return orderMapper.toResponse(orderRepository.saveAndFlush(order));
+        return orderWriter.create(user, request.items());
     }
 
     public OrderResponse getById(Long id, OrderPrincipal caller) {
-        Order order = orderRepository.findById(id).orElseThrow(() -> notFound(id));
-        requireAccess(order.getUserId(), caller);
+        Order order = orderRepository.findById(id)
+                .filter(found -> hasAccess(found.getUserId(), caller))
+                .orElseThrow(() -> new OrderNotFoundException(id));
         return orderMapper.toResponse(order);
     }
 
     public Page<OrderResponse> getAll(LocalDate from, LocalDate to, Set<OrderStatus> statuses,
                                       Pageable pageable, OrderPrincipal caller) {
         if (from != null && to != null && from.isAfter(to)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "createdFrom must be on or before createdTo");
+            throw new OrderValidationException("createdFrom must be on or before createdTo");
         }
         Long userId = caller.admin() ? null : caller.userId();
         Specification<Order> specification = Specification.allOf(
@@ -88,13 +87,15 @@ public class OrderService {
         OrderStatus status = request.status();
         List<OrderItemRequest> items = request.items();
         if (status == null && items == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide status or items");
+            throw new OrderValidationException("Provide status or items");
         }
 
         Order order = findForUpdate(id, caller);
         validateUpdate(order.getStatus(), status, items != null, caller);
         if (items != null) {
-            setItems(order, items);
+            orderWriter.setItems(order, items);
+        } else if (status == OrderStatus.PAID) {
+            orderWriter.refreshPrices(order);
         }
         if (status != null) {
             order.setStatus(status);
@@ -107,21 +108,21 @@ public class OrderService {
     @Transactional
     public void delete(Long id, OrderPrincipal caller) {
         if (!caller.admin()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an administrator can delete an order");
+            throw new OrderAccessDeniedException("Only an administrator can delete an order");
         }
         findForUpdate(id, caller).markDeleted();
     }
 
     private Order findForUpdate(Long id, OrderPrincipal caller) {
-        Order order = orderRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
-        requireAccess(order.getUserId(), caller);
-        return order;
+        return orderRepository.findByIdForUpdate(id)
+                .filter(found -> hasAccess(found.getUserId(), caller))
+                .orElseThrow(() -> new OrderNotFoundException(id));
     }
 
     private Page<OrderResponse> findOrders(Specification<Order> specification, Pageable pageable) {
         for (Sort.Order sort : pageable.getSort()) {
             if (!SORT_FIELDS.contains(sort.getProperty())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort field: " + sort.getProperty());
+                throw new OrderValidationException("Unsupported sort field: " + sort.getProperty());
             }
         }
         return orderRepository.findAll(specification, pageable).map(orderMapper::toResponse);
@@ -129,10 +130,10 @@ public class OrderService {
 
     private void validateUpdate(OrderStatus current, OrderStatus target, boolean changesItems, OrderPrincipal caller) {
         if (target != null && target != OrderStatus.CANCELLED && !caller.admin()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an administrator can advance an order");
+            throw new OrderAccessDeniedException("Only an administrator can advance an order");
         }
         if (changesItems && current != OrderStatus.NEW) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Items can only be edited on a new order");
+            throw new OrderConflictException("Items can only be edited on a new order");
         }
         if (target == null) {
             return;
@@ -144,42 +145,17 @@ public class OrderService {
             case DELIVERED, CANCELLED -> false;
         };
         if (!allowed) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Invalid order status transition");
+            throw new OrderConflictException("Invalid order status transition");
         }
-    }
-
-    private void setItems(Order order, List<OrderItemRequest> requests) {
-        List<Long> itemIds = requests.stream().map(OrderItemRequest::itemId).distinct().toList();
-        Map<Long, Item> itemsById = new HashMap<>();
-        for (Item item : itemRepository.findAllById(itemIds)) {
-            itemsById.put(item.getId(), item);
-        }
-
-        List<OrderItem> items = requests.stream().map(request -> {
-            Item item = itemsById.get(request.itemId());
-            if (item == null) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Item " + request.itemId() + " not found");
-            }
-            return orderMapper.toEntity(request, item);
-        }).toList();
-
-        BigDecimal total = items.stream()
-                .map(item -> item.getItem().getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (total.compareTo(TOTAL_PRICE_LIMIT) >= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order total is too large");
-        }
-        order.updateItems(items);
-        order.setTotalPrice(total);
     }
 
     private void requireAccess(Long userId, OrderPrincipal caller) {
-        if (!caller.admin() && !caller.userId().equals(userId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        if (!hasAccess(userId, caller)) {
+            throw new OrderAccessDeniedException("Access denied");
         }
     }
 
-    private ResponseStatusException notFound(Long id) {
-        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Order " + id + " not found");
+    private boolean hasAccess(Long userId, OrderPrincipal caller) {
+        return caller.admin() || caller.userId().equals(userId);
     }
 }

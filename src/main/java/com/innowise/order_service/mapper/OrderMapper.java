@@ -19,6 +19,7 @@ public interface OrderMapper {
     @BeanMapping(ignoreByDefault = true)
     @Mapping(target = "item", source = "item")
     @Mapping(target = "quantity", source = "request.quantity")
+    @Mapping(target = "unitPrice", source = "item.price")
     OrderItem toEntity(OrderItemRequest request, Item item);
 
     OrderDetails toDetails(Order order);

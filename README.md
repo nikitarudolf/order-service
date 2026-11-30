@@ -56,7 +56,7 @@ Cancel a new order as its owner:
 {"status":"CANCELLED"}
 ```
 
-Reads and updates return the saved buyer snapshot without contacting User Service. Orders stored without a snapshot return `"user": null`.
+When an order is created, Order Service fetches the buyer profile from User Service and saves a snapshot. The response's `user` field contains the buyer's details as they were when the order was placed, so later changes to the buyer's name or email do not change the order history. Reads and updates use the saved snapshot without contacting User Service. For orders without a snapshot, the API returns `"user": null`.
 
 ## Tests
 

@@ -12,6 +12,8 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.math.BigDecimal;
+
 @Getter
 @Setter
 @Entity
@@ -32,4 +34,7 @@ public class OrderItem extends BaseEntity {
 
     @Column(nullable = false)
     private int quantity;
+
+    @Column(precision = 10, scale = 2)
+    private BigDecimal unitPrice;
 }
