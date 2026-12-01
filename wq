@@ -1,0 +1,1094 @@
+warning: in the working copy of 'pom.xml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/java/com/innowise/order_service/config/UserServiceConfig.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/java/com/innowise/order_service/dto/UpdateOrderRequest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/java/com/innowise/order_service/dto/UserInfo.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/java/com/innowise/order_service/entity/OrderItem.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/java/com/innowise/order_service/exception/GlobalExceptionHandler.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/resources/application.yml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main/resources/db/changelog/db.changelog-master.yml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/test/java/com/innowise/order_service/integration/OrderControllerIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/README.md b/README.md[m
+[1mindex ff92e10..78f4fee 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -56,7 +56,7 @@[m [mCancel a new order as its owner:[m
+ {"status":"CANCELLED"}[m
+ ```[m
+ [m
+[31m-Reads and updates return the saved buyer snapshot without contacting User Service. Orders stored without a snapshot return `"user": null`.[m
+[32m+[m[32mWhen an order is created, Order Service fetches the buyer profile from User Service and saves a snapshot. The response's `user` field contains the buyer's details as they were when the order was placed, so later changes to the buyer's name or email do not change the order history. Reads and updates use the saved snapshot without contacting User Service. For orders without a snapshot, the API returns `"user": null`.[m
+ [m
+ ## Tests[m
+ [m
+[1mdiff --git a/pom.xml b/pom.xml[m
+[1mindex 4f564c1..62f0a60 100644[m
+[1m--- a/pom.xml[m
+[1m+++ b/pom.xml[m
+[36m@@ -77,9 +77,13 @@[m
+ 		</dependency>[m
+ 		<dependency>[m
+ 			<groupId>io.github.resilience4j</groupId>[m
+[31m-			<artifactId>resilience4j-circuitbreaker</artifactId>[m
+[32m+[m			[32m<artifactId>resilience4j-spring-boot3</artifactId>[m
+ 			<version>2.4.0</version>[m
+ 		</dependency>[m
+[32m+[m		[32m<dependency>[m
+[32m+[m			[32m<groupId>org.springframework.boot</groupId>[m
+[32m+[m			[32m<artifactId>spring-boot-starter-aop</artifactId>[m
+[32m+[m		[32m</dependency>[m
+ 		<dependency>[m
+ 			<groupId>org.springframework.boot</groupId>[m
+ 			<artifactId>spring-boot-starter-security</artifactId>[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/client/UserServiceClient.java b/src/main/java/com/innowise/order_service/client/UserServiceClient.java[m
+[1mindex 0b2c9f7..5da49aa 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/client/UserServiceClient.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/client/UserServiceClient.java[m
+[36m@@ -2,7 +2,7 @@[m [mpackage com.innowise.order_service.client;[m
+ [m
+ import com.innowise.order_service.dto.UserInfo;[m
+ import io.github.resilience4j.circuitbreaker.CallNotPermittedException;[m
+[31m-import io.github.resilience4j.circuitbreaker.CircuitBreaker;[m
+[32m+[m[32mimport io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;[m
+ import lombok.RequiredArgsConstructor;[m
+ import org.springframework.http.HttpStatus;[m
+ import org.springframework.stereotype.Component;[m
+[36m@@ -18,30 +18,34 @@[m [mpublic class UserServiceClient {[m
+     private static final String USERS_BY_EMAIL_PATH = "/api/v1/users/by-email";[m
+ [m
+     private final RestClient userServiceRestClient;[m
+[31m-    private final CircuitBreaker userServiceCircuitBreaker;[m
+ [m
+[32m+[m[32m    @CircuitBreaker(name = "userService", fallbackMethod = "getByEmailFallback")[m
+     public UserInfo getByEmail(String email, String token) {[m
+[31m-        try {[m
+[31m-            return userServiceCircuitBreaker.executeSupplier(() -> {[m
+[31m-                UserInfo user = userServiceRestClient.get()[m
+[31m-                        .uri(builder -> builder.path(USERS_BY_EMAIL_PATH)[m
+[31m-                                .queryParam("email", "{email}").build(email))[m
+[31m-                        .headers(headers -> headers.setBearerAuth(token))[m
+[31m-                        .retrieve()[m
+[31m-                        .body(UserInfo.class);[m
+[31m-                if (user == null || user.id() == null) {[m
+[31m-                    throw new RestClientException("User Service returned an incomplete profile");[m
+[31m-                }[m
+[31m-                return user;[m
+[31m-            });[m
+[31m-        } catch (HttpClientErrorException.NotFound ex) {[m
+[31m-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User profile not found", ex);[m
+[31m-        } catch (HttpClientErrorException.Forbidden ex) {[m
+[31m-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied", ex);[m
+[31m-        } catch (HttpClientErrorException.Unauthorized ex) {[m
+[31m-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required", ex);[m
+[31m-        } catch (RestClientException | CallNotPermittedException ex) {[m
+[31m-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "User Service is unavailable", ex);[m
+[32m+[m[32m        UserInfo user = userServiceRestClient.get()[m
+[32m+[m[32m                .uri(builder -> builder.path(USERS_BY_EMAIL_PATH)[m
+[32m+[m[32m                        .queryParam("email", "{email}").build(email))[m
+[32m+[m[32m                .headers(headers -> headers.setBearerAuth(token))[m
+[32m+[m[32m                .retrieve()[m
+[32m+[m[32m                .body(UserInfo.class);[m
+[32m+[m[32m        if (user == null || user.id() == null) {[m
+[32m+[m[32m            throw new RestClientException("User Service returned an incomplete profile");[m
+         }[m
+[32m+[m[32m        return user;[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    private UserInfo getByEmailFallback(RestClientException ex) {[m
+[32m+[m[32m        throw switch (ex) {[m
+[32m+[m[32m            case HttpClientErrorException.Unauthorized error ->[m
+[32m+[m[32m                    new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required", error);[m
+[32m+[m[32m            case HttpClientErrorException.Forbidden error ->[m
+[32m+[m[32m                    new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied", error);[m
+[32m+[m[32m            case HttpClientErrorException.NotFound error ->[m
+[32m+[m[32m                    new ResponseStatusException(HttpStatus.NOT_FOUND, "User profile not found", error);[m
+[32m+[m[32m            default -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "User Service is unavailable", ex);[m
+[32m+[m[32m        };[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    private UserInfo getByEmailFallback(CallNotPermittedException ex) {[m
+[32m+[m[32m        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "User Service is unavailable", ex);[m
+     }[m
+ }[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/config/UserServiceConfig.java b/src/main/java/com/innowise/order_service/config/UserServiceConfig.java[m
+[1mindex 18a7d26..7eeb459 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/config/UserServiceConfig.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/config/UserServiceConfig.java[m
+[36m@@ -1,12 +1,9 @@[m
+ package com.innowise.order_service.config;[m
+ [m
+[31m-import io.github.resilience4j.circuitbreaker.CircuitBreaker;[m
+[31m-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;[m
+ import org.springframework.beans.factory.annotation.Value;[m
+ import org.springframework.context.annotation.Bean;[m
+ import org.springframework.context.annotation.Configuration;[m
+ import org.springframework.http.client.JdkClientHttpRequestFactory;[m
+[31m-import org.springframework.web.client.HttpClientErrorException;[m
+ import org.springframework.web.client.RestClient;[m
+ [m
+ import java.net.http.HttpClient;[m
+[36m@@ -16,25 +13,15 @@[m [mimport java.time.Duration;[m
+ public class UserServiceConfig {[m
+ [m
+     @Bean[m
+[31m-    public RestClient userServiceRestClient(RestClient.Builder builder, @Value("${services.user-url}") String url) {[m
+[32m+[m[32m    public RestClient userServiceRestClient(RestClient.Builder builder,[m
+[32m+[m[32m                                           @Value("${services.user-url}") String url,[m
+[32m+[m[32m                                           @Value("${services.user-connect-timeout}") Duration connectTimeout,[m
+[32m+[m[32m                                           @Value("${services.user-read-timeout}") Duration readTimeout) {[m
+         HttpClient httpClient = HttpClient.newBuilder()[m
+[31m-                .connectTimeout(Duration.ofSeconds(2))[m
+[32m+[m[32m                .connectTimeout(connectTimeout)[m
+                 .build();[m
+         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);[m
+[31m-        factory.setReadTimeout(Duration.ofSeconds(3));[m
+[32m+[m[32m        factory.setReadTimeout(readTimeout);[m
+         return builder.baseUrl(url).requestFactory(factory).build();[m
+     }[m
+[31m-[m
+[31m-    @Bean[m
+[31m-    public CircuitBreaker userServiceCircuitBreaker() {[m
+[31m-        CircuitBreakerConfig config = CircuitBreakerConfig.custom()[m
+[31m-                .slidingWindowSize(10)[m
+[31m-                .minimumNumberOfCalls(5)[m
+[31m-                .failureRateThreshold(50)[m
+[31m-                .waitDurationInOpenState(Duration.ofSeconds(20))[m
+[31m-                .permittedNumberOfCallsInHalfOpenState(2)[m
+[31m-                .ignoreExceptions(HttpClientErrorException.class)[m
+[31m-                .build();[m
+[31m-        return CircuitBreaker.of("userService", config);[m
+[31m-    }[m
+ }[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/dto/UpdateOrderRequest.java b/src/main/java/com/innowise/order_service/dto/UpdateOrderRequest.java[m
+[1mindex 78a3aa5..25ae832 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/dto/UpdateOrderRequest.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/dto/UpdateOrderRequest.java[m
+[36m@@ -1,51 +1,24 @@[m
+ package com.innowise.order_service.dto;[m
+ [m
+[31m-import com.fasterxml.jackson.annotation.JsonAnySetter;[m
+ import com.fasterxml.jackson.annotation.JsonSetter;[m
+ import com.fasterxml.jackson.annotation.Nulls;[m
+[31m-import com.fasterxml.jackson.databind.JsonNode;[m
+[32m+[m[32mimport com.fasterxml.jackson.databind.annotation.JsonDeserialize;[m
+[32m+[m[32mimport com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder;[m
+ import com.innowise.order_service.entity.OrderStatus;[m
+ import jakarta.validation.Valid;[m
+ import jakarta.validation.constraints.NotNull;[m
+ import jakarta.validation.constraints.Size;[m
+[32m+[m[32mimport lombok.Builder;[m
+ [m
+ import java.util.List;[m
+ [m
+[31m-public class UpdateOrderRequest {[m
+[31m-[m
+[31m-    private OrderStatus status;[m
+[31m-[m
+[31m-    @Size(min = 1, max = 100)[m
+[31m-    private List<@NotNull @Valid OrderItemRequest> items;[m
+[31m-[m
+[31m-    public UpdateOrderRequest() {[m
+[31m-    }[m
+[31m-[m
+[31m-    public UpdateOrderRequest(OrderStatus status, List<OrderItemRequest> items) {[m
+[31m-        this.status = status;[m
+[31m-        this.items = items;[m
+[31m-    }[m
+[31m-[m
+[31m-    public OrderStatus status() {[m
+[31m-        return status;[m
+[31m-    }[m
+[31m-[m
+[31m-    public List<OrderItemRequest> items() {[m
+[31m-        return items;[m
+[31m-    }[m
+[31m-[m
+[31m-    @JsonSetter(value = "status", nulls = Nulls.FAIL)[m
+[31m-    public void setStatus(OrderStatus status) {[m
+[31m-        this.status = status;[m
+[31m-    }[m
+[31m-[m
+[31m-    @JsonSetter(value = "items", nulls = Nulls.FAIL)[m
+[31m-    public void setItems(List<OrderItemRequest> items) {[m
+[31m-        this.items = items;[m
+[31m-    }[m
+[31m-[m
+[31m-    @JsonAnySetter[m
+[31m-    public void rejectUnknownField(String name, JsonNode value) {[m
+[31m-        throw new IllegalArgumentException("Unsupported order update field: " + name);[m
+[32m+[m[32m@Builder(builderClassName = "JsonBuilder", builderMethodName = "")[m
+[32m+[m[32m@JsonDeserialize(builder = UpdateOrderRequest.JsonBuilder.class)[m
+[32m+[m[32mpublic record UpdateOrderRequest([m
+[32m+[m[32m        @JsonSetter(nulls = Nulls.FAIL) OrderStatus status,[m
+[32m+[m[32m        @JsonSetter(nulls = Nulls.FAIL) @Size(min = 1, max = 100) List<@NotNull @Valid OrderItemRequest> items[m
+[32m+[m[32m) {[m
+[32m+[m[32m    @JsonPOJOBuilder(withPrefix = "")[m
+[32m+[m[32m    static class JsonBuilder {[m
+     }[m
+ }[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/dto/UserInfo.java b/src/main/java/com/innowise/order_service/dto/UserInfo.java[m
+[1mindex e389334..26ea289 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/dto/UserInfo.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/dto/UserInfo.java[m
+[36m@@ -1,6 +1,9 @@[m
+ package com.innowise.order_service.dto;[m
+ [m
+[32m+[m[32mimport com.fasterxml.jackson.annotation.JsonIgnoreProperties;[m
+[32m+[m
+ import java.time.LocalDate;[m
+ [m
+[32m+[m[32m@JsonIgnoreProperties(ignoreUnknown = true)[m
+ public record UserInfo(Long id, String name, String surname, LocalDate birthDate, String email, boolean active) {[m
+ }[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/entity/Order.java b/src/main/java/com/innowise/order_service/entity/Order.java[m
+[1mindex af623bd..b395a4c 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/entity/Order.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/entity/Order.java[m
+[36m@@ -82,6 +82,7 @@[m [mpublic class Order extends BaseEntity {[m
+                 retained.add(requested);[m
+             } else {[m
+                 existing.setQuantity(requested.getQuantity());[m
+[32m+[m[32m                existing.setUnitPrice(requested.getUnitPrice());[m
+                 retained.add(existing);[m
+             }[m
+         }[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/entity/OrderItem.java b/src/main/java/com/innowise/order_service/entity/OrderItem.java[m
+[1mindex 0115ef7..1e26e09 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/entity/OrderItem.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/entity/OrderItem.java[m
+[36m@@ -12,6 +12,8 @@[m [mimport jakarta.persistence.Table;[m
+ import lombok.Getter;[m
+ import lombok.Setter;[m
+ [m
+[32m+[m[32mimport java.math.BigDecimal;[m
+[32m+[m
+ @Getter[m
+ @Setter[m
+ @Entity[m
+[36m@@ -32,4 +34,7 @@[m [mpublic class OrderItem extends BaseEntity {[m
+ [m
+     @Column(nullable = false)[m
+     private int quantity;[m
+[32m+[m
+[32m+[m[32m    @Column(precision = 10, scale = 2)[m
+[32m+[m[32m    private BigDecimal unitPrice;[m
+ }[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/exception/GlobalExceptionHandler.java b/src/main/java/com/innowise/order_service/exception/GlobalExceptionHandler.java[m
+[1mindex a82beb3..1ef4d17 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/exception/GlobalExceptionHandler.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/exception/GlobalExceptionHandler.java[m
+[36m@@ -35,6 +35,12 @@[m [mpublic class GlobalExceptionHandler extends ResponseEntityExceptionHandler {[m
+         return handleExceptionInternal(ex, problem, headers, status, request);[m
+     }[m
+ [m
+[32m+[m[32m    @ExceptionHandler(InactiveBuyerException.class)[m
+[32m+[m[32m    public ResponseEntity<ProblemDetail> handleInactiveBuyer(InactiveBuyerException ex) {[m
+[32m+[m[32m        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());[m
+[32m+[m[32m        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(problem);[m
+[32m+[m[32m    }[m
+[32m+[m
+     @ExceptionHandler(Exception.class)[m
+     public ResponseEntity<ProblemDetail> handleUnexpectedError(Exception ex) {[m
+         log.error("Unexpected error while handling an order request", ex);[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/mapper/OrderMapper.java b/src/main/java/com/innowise/order_service/mapper/OrderMapper.java[m
+[1mindex df459e9..62ca962 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/mapper/OrderMapper.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/mapper/OrderMapper.java[m
+[36m@@ -19,6 +19,7 @@[m [mpublic interface OrderMapper {[m
+     @BeanMapping(ignoreByDefault = true)[m
+     @Mapping(target = "item", source = "item")[m
+     @Mapping(target = "quantity", source = "request.quantity")[m
+[32m+[m[32m    @Mapping(target = "unitPrice", source = "item.price")[m
+     OrderItem toEntity(OrderItemRequest request, Item item);[m
+ [m
+     OrderDetails toDetails(Order order);[m
+[1mdiff --git a/src/main/java/com/innowise/order_service/service/OrderService.java b/src/main/java/com/innowise/order_service/service/OrderService.java[m
+[1mindex 7237eca..45c4765 100644[m
+[1m--- a/src/main/java/com/innowise/order_service/service/OrderService.java[m
+[1m+++ b/src/main/java/com/innowise/order_service/service/OrderService.java[m
+[36m@@ -6,12 +6,10 @@[m [mimport com.innowise.order_service.dto.OrderItemRequest;[m
+ import com.innowise.order_service.dto.OrderResponse;[m
+ import com.innowise.order_service.dto.UpdateOrderRequest;[m
+ import com.innowise.order_service.dto.UserInfo;[m
+[31m-import com.innowise.order_service.entity.Item;[m
+ import com.innowise.order_service.entity.Order;[m
+[31m-import com.innowise.order_service.entity.OrderItem;[m
+ import com.innowise.order_service.entity.OrderStatus;[m
+[32m+[m[32mimport com.innowise.order_service.exception.InactiveBuyerException;[m
+ import com.innowise.order_service.mapper.OrderMapper;[m
+[31m-import com.innowise.order_service.repository.ItemRepository;[m
+ import com.innowise.order_service.repository.OrderRepository;[m
+ import com.innowise.order_service.repository.specification.OrderSpecifications;[m
+ import com.innowise.order_service.security.OrderPrincipal;[m
+[36m@@ -23,14 +21,12 @@[m [mimport org.springframework.data.domain.Sort;[m
+ import org.springframework.data.jpa.domain.Specification;[m
+ import org.springframework.http.HttpStatus;[m
+ import org.springframework.stereotype.Service;[m
+[32m+[m[32mimport org.springframework.transaction.annotation.Propagation;[m
+ import org.springframework.transaction.annotation.Transactional;[m
+ import org.springframework.web.server.ResponseStatusException;[m
+ [m
+[31m-import java.math.BigDecimal;[m
+ import java.time.LocalDate;[m
+[31m-import java.util.HashMap;[m
+ import java.util.List;[m
+[31m-import java.util.Map;[m
+ import java.util.Set;[m
+ [m
+ @Service[m
+[36m@@ -38,29 +34,30 @@[m [mimport java.util.Set;[m
+ @Transactional(readOnly = true)[m
+ public class OrderService {[m
+ [m
+[31m-    private static final BigDecimal TOTAL_PRICE_LIMIT = new BigDecimal("10000000000");[m
+     private static final Set<String> SORT_FIELDS =[m
+             Set.of("id", "userId", "status", "totalPrice", "createdAt", "updatedAt");[m
+ [m
+     private final OrderRepository orderRepository;[m
+[31m-    private final ItemRepository itemRepository;[m
+     private final OrderMapper orderMapper;[m
+     private final UserServiceClient userServiceClient;[m
+[32m+[m[32m    private final OrderWriter orderWriter;[m
+     private final AuditingHandler auditingHandler;[m
+ [m
+[31m-    @Transactional[m
+[32m+[m[32m    @Transactional(propagation = Propagation.NOT_SUPPORTED)[m
+     public OrderResponse create(CreateOrderRequest request, OrderPrincipal caller) {[m
+         UserInfo user = userServiceClient.getByEmail(request.email(), caller.token());[m
+         requireAccess(user.id(), caller);[m
+[32m+[m[32m        if (!user.active()) {[m
+[32m+[m[32m            throw new InactiveBuyerException();[m
+[32m+[m[32m        }[m
+ [m
+[31m-        Order order = new Order(user.id(), orderMapper.toSnapshot(user));[m
+[31m-        setItems(order, request.items());[m
+[31m-        return orderMapper.toResponse(orderRepository.saveAndFlush(order));[m
+[32m+[m[32m        return orderWriter.create(user, request.items());[m
+     }[m
+ [m
+     public OrderResponse getById(Long id, OrderPrincipal caller) {[m
+[31m-        Order order = orderRepository.findById(id).orElseThrow(() -> notFound(id));[m
+[31m-        requireAccess(order.getUserId(), caller);[m
+[32m+[m[32m        Order order = orderRepository.findById(id)[m
+[32m+[m[32m                .filter(found -> hasAccess(found.getUserId(), caller))[m
+[32m+[m[32m                .orElseThrow(() -> notFound(id));[m
+         return orderMapper.toResponse(order);[m
+     }[m
+ [m
+[36m@@ -94,7 +91,9 @@[m [mpublic class OrderService {[m
+         Order order = findForUpdate(id, caller);[m
+         validateUpdate(order.getStatus(), status, items != null, caller);[m
+         if (items != null) {[m
+[31m-            setItems(order, items);[m
+[32m+[m[32m            orderWriter.setItems(order, items);[m
+[32m+[m[32m        } else if (status == OrderStatus.PAID) {[m
+[32m+[m[32m            orderWriter.refreshPrices(order);[m
+         }[m
+         if (status != null) {[m
+             order.setStatus(status);[m
+[36m@@ -113,9 +112,9 @@[m [mpublic class OrderService {[m
+     }[m
+ [m
+     private Order findForUpdate(Long id, OrderPrincipal caller) {[m
+[31m-        Order order = orderRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));[m
+[31m-        requireAccess(order.getUserId(), caller);[m
+[31m-        return order;[m
+[32m+[m[32m        return orderRepository.findByIdForUpdate(id)[m
+[32m+[m[32m                .filter(found -> hasAccess(found.getUserId(), caller))[m
+[32m+[m[32m                .orElseThrow(() -> notFound(id));[m
+     }[m
+ [m
+     private Page<OrderResponse> findOrders(Specification<Order> specification, Pageable pageable) {[m
+[36m@@ -148,37 +147,16 @@[m [mpublic class OrderService {[m
+         }[m
+     }[m
+ [m
+[31m-    private void setItems(Order order, List<OrderItemRequest> requests) {[m
+[31m-        List<Long> itemIds = requests.stream().map(OrderItemRequest::itemId).distinct().toList();[m
+[31m-        Map<Long, Item> itemsById = new HashMap<>();[m
+[31m-        for (Item item : itemRepository.findAllById(itemIds)) {[m
+[31m-            itemsById.put(item.getId(), item);[m
+[31m-        }[m
+[31m-[m
+[31m-        List<OrderItem> items = requests.stream().map(request -> {[m
+[31m-            Item item = itemsById.get(request.itemId());[m
+[31m-            if (item == null) {[m
+[31m-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Item " + request.itemId() + " not found");[m
+[31m-            }[m
+[31m-            return orderMapper.toEntity(request, item);[m
+[31m-        }).toList();[m
+[31m-[m
+[31m-        BigDecimal total = items.stream()[m
+[31m-                .map(item -> item.getItem().getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))[m
+[31m-                .reduce(BigDecimal.ZERO, BigDecimal::add);[m
+[31m-        if (total.compareTo(TOTAL_PRICE_LIMIT) >= 0) {[m
+[31m-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order total is too large");[m
+[31m-        }[m
+[31m-        order.updateItems(items);[m
+[31m-        order.setTotalPrice(total);[m
+[31m-    }[m
+[31m-[m
+     private void requireAccess(Long userId, OrderPrincipal caller) {[m
+[31m-        if (!caller.admin() && !caller.userId().equals(userId)) {[m
+[32m+[m[32m        if (!hasAccess(userId, caller)) {[m
+             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");[m
+         }[m
+     }[m
+ [m
+[32m+[m[32m    private boolean hasAccess(Long userId, OrderPrincipal caller) {[m
+[32m+[m[32m        return caller.admin() || caller.userId().equals(userId);[m
+[32m+[m[32m    }[m
+[32m+[m
+     private ResponseStatusException notFound(Long id) {[m
+         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Order " + id + " not found");[m
+     }[m
+[1mdiff --git a/src/main/resources/application.yml b/src/main/resources/application.yml[m
+[1mindex a9e4783..148c4cb 100644[m
+[1m--- a/src/main/resources/application.yml[m
+[1m+++ b/src/main/resources/application.yml[m
+[36m@@ -6,6 +6,9 @@[m [mspring:[m
+     name: order-service[m
+   profiles:[m
+     default: local[m
+[32m+[m[32m  jackson:[m
+[32m+[m[32m    deserialization:[m
+[32m+[m[32m      fail-on-unknown-properties: true[m
+   data:[m
+     web:[m
+       pageable:[m
+[36m@@ -26,4 +29,18 @@[m [mspring:[m
+ jwt:[m
+   secret: ${JWT_SECRET}[m
+ services:[m
+[31m-  user-url: ${USER_SERVICE_URL:http://localhost:8080}[m
+\ No newline at end of file[m
+[32m+[m[32m  user-url: ${USER_SERVICE_URL:http://localhost:8080}[m
+[32m+[m[32m  user-connect-timeout: ${USER_SERVICE_CONNECT_TIMEOUT:2s}[m
+[32m+[m[32m  user-read-timeout: ${USER_SERVICE_READ_TIMEOUT:3s}[m
+[32m+[m
+[32m+[m[32mresilience4j:[m
+[32m+[m[32m  circuitbreaker:[m
+[32m+[m[32m    instances:[m
+[32m+[m[32m      userService:[m
+[32m+[m[32m        sliding-window-size: ${USER_SERVICE_CB_SLIDING_WINDOW_SIZE:10}[m
+[32m+[m[32m        minimum-number-of-calls: ${USER_SERVICE_CB_MINIMUM_NUMBER_OF_CALLS:5}[m
+[32m+[m[32m        failure-rate-threshold: ${USER_SERVICE_CB_FAILURE_RATE_THRESHOLD:50}[m
+[32m+[m[32m        wait-duration-in-open-state: ${USER_SERVICE_CB_WAIT_DURATION_IN_OPEN_STATE:20s}[m
+[32m+[m[32m        permitted-number-of-calls-in-half-open-state: ${USER_SERVICE_CB_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE:2}[m
+[32m+[m[32m        ignore-exceptions:[m
+[32m+[m[32m          - org.springframework.web.client.HttpClientErrorException[m
+[1mdiff --git a/src/main/resources/db/changelog/db.changelog-master.yml b/src/main/resources/db/changelog/db.changelog-master.yml[m
+[1mindex 111b801..ccdac3b 100644[m
+[1m--- a/src/main/resources/db/changelog/db.changelog-master.yml[m
+[1m+++ b/src/main/resources/db/changelog/db.changelog-master.yml[m
+[36m@@ -7,6 +7,8 @@[m [mdatabaseChangeLog:[m
+       file: db/changelog/changes/003-create-order-items-table.yaml[m
+   - include:[m
+       file: db/changelog/changes/004-insert-items.yaml[m
+[32m+[m[32m  - include:[m
+[32m+[m[32m      file: db/changelog/changes/005-add-order-item-unit-price.yaml[m
+ [m
+ [m
+ [m
+[1mdiff --git a/src/test/java/com/innowise/order_service/integration/OrderControllerIntegrationTest.java b/src/test/java/com/innowise/order_service/integration/OrderControllerIntegrationTest.java[m
+[1mindex 31a2e18..a86daa7 100644[m
+[1m--- a/src/test/java/com/innowise/order_service/integration/OrderControllerIntegrationTest.java[m
+[1m+++ b/src/test/java/com/innowise/order_service/integration/OrderControllerIntegrationTest.java[m
+[36m@@ -1,15 +1,24 @@[m
+ package com.innowise.order_service.integration;[m
+ [m
+[32m+[m[32mimport com.fasterxml.jackson.databind.JsonNode;[m
+ import com.fasterxml.jackson.databind.ObjectMapper;[m
+ import com.fasterxml.jackson.databind.node.NullNode;[m
+[32m+[m[32mimport com.fasterxml.jackson.databind.node.ObjectNode;[m
+ import com.github.tomakehurst.wiremock.WireMockServer;[m
+ import com.github.tomakehurst.wiremock.client.WireMock;[m
+[32m+[m[32mimport com.github.tomakehurst.wiremock.http.Fault;[m
+ import com.innowise.order_service.TestcontainersConfiguration;[m
+[32m+[m[32mimport com.innowise.order_service.client.UserServiceClient;[m
+ import io.github.resilience4j.circuitbreaker.CircuitBreaker;[m
+[32m+[m[32mimport io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;[m
+ import io.jsonwebtoken.Jwts;[m
+ import org.junit.jupiter.api.AfterAll;[m
+ import org.junit.jupiter.api.BeforeEach;[m
+ import org.junit.jupiter.api.Test;[m
+[32m+[m[32mimport org.junit.jupiter.params.ParameterizedTest;[m
+[32m+[m[32mimport org.junit.jupiter.params.provider.CsvSource;[m
+[32m+[m[32mimport org.junit.jupiter.params.provider.ValueSource;[m
+[32m+[m[32mimport org.springframework.aop.support.AopUtils;[m
+ import org.springframework.beans.factory.annotation.Autowired;[m
+ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;[m
+ import org.springframework.boot.test.context.SpringBootTest;[m
+[36m@@ -19,8 +28,12 @@[m [mimport org.springframework.http.MediaType;[m
+ import org.springframework.jdbc.core.JdbcTemplate;[m
+ import org.springframework.test.context.DynamicPropertyRegistry;[m
+ import org.springframework.test.context.DynamicPropertySource;[m
+[32m+[m[32mimport org.springframework.test.context.bean.override.mockito.MockitoSpyBean;[m
+[32m+[m[32mimport org.springframework.test.util.AopTestUtils;[m
+ import org.springframework.test.web.servlet.MockMvc;[m
+ import org.springframework.test.web.servlet.ResultMatcher;[m
+[32m+[m[32mimport org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;[m
+[32m+[m[32mimport org.springframework.transaction.support.TransactionSynchronizationManager;[m
+ [m
+ import javax.crypto.SecretKey;[m
+ import java.math.BigDecimal;[m
+[36m@@ -38,10 +51,13 @@[m [mimport static com.github.tomakehurst.wiremock.client.WireMock.okJson;[m
+ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;[m
+ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;[m
+ import static org.assertj.core.api.Assertions.assertThat;[m
+[32m+[m[32mimport static org.mockito.Mockito.doAnswer;[m
+[32m+[m[32mimport static org.mockito.Mockito.verify;[m
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;[m
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;[m
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;[m
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;[m
+[32m+[m[32mimport static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;[m
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;[m
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;[m
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;[m
+[36m@@ -74,6 +90,11 @@[m [mclass OrderControllerIntegrationTest {[m
+     private ObjectMapper mapper;[m
+ [m
+     @Autowired[m
+[32m+[m[32m    private CircuitBreakerRegistry circuitBreakerRegistry;[m
+[32m+[m
+[32m+[m[32m    @MockitoSpyBean[m
+[32m+[m[32m    private UserServiceClient userServiceClient;[m
+[32m+[m
+     private CircuitBreaker userServiceCircuitBreaker;[m
+ [m
+     @DynamicPropertySource[m
+[36m@@ -90,10 +111,33 @@[m [mclass OrderControllerIntegrationTest {[m
+     @BeforeEach[m
+     void reset() {[m
+         jdbc.update("DELETE FROM orders");[m
+[32m+[m[32m        jdbc.update("UPDATE items SET price = 49.90 WHERE name = 'Keyboard'");[m
+         WIREMOCK.resetAll();[m
+[32m+[m[32m        userServiceCircuitBreaker = circuitBreakerRegistry.find("userService").orElseThrow();[m
+         userServiceCircuitBreaker.reset();[m
+     }[m
+ [m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void createsOrderAfterCallingUserServiceWithoutAnActiveTransaction() throws Exception {[m
+[32m+[m[32m        assertThat(AopUtils.isAopProxy(userServiceClient)).isTrue();[m
+[32m+[m[32m        UserServiceClient target = AopTestUtils.getUltimateTargetObject(userServiceClient);[m
+[32m+[m[32m        String bearer = bearer(7L, "USER", "access");[m
+[32m+[m[32m        String token = bearer.substring("Bearer ".length());[m
+[32m+[m[32m        stubUser(bearer);[m
+[32m+[m[32m        doAnswer(invocation -> {[m
+[32m+[m[32m            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();[m
+[32m+[m[32m            return invocation.callRealMethod();[m
+[32m+[m[32m        }).when(target).getByEmail(EMAIL, token);[m
+[32m+[m
+[32m+[m[32m        long id = createOrder(bearer);[m
+[32m+[m
+[32m+[m[32m        verify(target).getByEmail(EMAIL, token);[m
+[32m+[m[32m        assertThat(userServiceCircuitBreaker.getMetrics().getNumberOfSuccessfulCalls()).isEqualTo(1);[m
+[32m+[m[32m        assertThat(jdbc.queryForObject("SELECT count(*) FROM orders WHERE id = ?", Integer.class, id)).isEqualTo(1);[m
+[32m+[m[32m        assertThat(jdbc.queryForObject("SELECT count(*) FROM order_items WHERE order_id = ?", Integer.class, id))[m
+[32m+[m[32m                .isEqualTo(1);[m
+[32m+[m[32m    }[m
+[32m+[m
+     @Test[m
+     void returnsOriginalSnapshotForReadsAndUpdateWhenUserServiceFails() throws Exception {[m
+         String bearer = bearer(7L, "USER", "access");[m
+[36m@@ -234,14 +278,26 @@[m [mclass OrderControllerIntegrationTest {[m
+                 .isEqualByComparingTo("99.80");[m
+         assertThat(jdbc.queryForList("SELECT id, item_id, quantity FROM order_items WHERE order_id = ?", id))[m
+                 .isEqualTo(originalItems);[m
+[32m+[m[32m    }[m
+ [m
+[31m-        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, bearer(8L, "USER", "access"))[m
+[31m-                        .contentType(MediaType.APPLICATION_JSON).content(items))[m
+[31m-                .andExpect(status().isForbidden());[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void patchStatusOnlyKeepsItemsAndTotal() throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        long id = createOrder(owner);[m
+[32m+[m[32m        var originalItems = jdbc.queryForList("SELECT id, item_id, quantity FROM order_items WHERE order_id = ?", id);[m
+[32m+[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, owner)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))[m
+[32m+[m[32m                .andExpect(status().isOk())[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.status").value("CANCELLED"))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.totalPrice").value(99.8));[m
+[32m+[m[32m        assertThat(jdbc.queryForList("SELECT id, item_id, quantity FROM order_items WHERE order_id = ?", id))[m
+[32m+[m[32m                .isEqualTo(originalItems);[m
+     }[m
+ [m
+     @Test[m
+[31m-    void patchMatchesDuplicateItemsByLineIdAndAddsAndRemovesRows() throws Exception {[m
+[32m+[m[32m    void patchItemsOnlyKeepsStatusAndMatchesDuplicateItemsByLineId() throws Exception {[m
+         String owner = bearer(7L, "USER", "access");[m
+         stubUser(owner);[m
+         long keyboard = catalogItemId();[m
+[36m@@ -273,29 +329,76 @@[m [mclass OrderControllerIntegrationTest {[m
+                 .containsExactly(keyboard, keyboard, monitor);[m
+     }[m
+ [m
+[32m+[m[32m    @ParameterizedTest[m
+[32m+[m[32m    @ValueSource(strings = {[m
+[32m+[m[32m            "{}",[m
+[32m+[m[32m            "{\"status\":null}",[m
+[32m+[m[32m            "{\"items\":null}",[m
+[32m+[m[32m            "{\"items\":[]}",[m
+[32m+[m[32m            "{\"status\":\"CANCELLED\",\"items\":null}",[m
+[32m+[m[32m            "{\"status\":null,\"items\":[{\"itemId\":%d,\"quantity\":1}]}",[m
+[32m+[m[32m            "{\"status\":\"CANCELLED\",\"id\":123}"[m
+[32m+[m[32m    })[m
+[32m+[m[32m    void rejectsEmptyNullAndUnknownPatchFields(String payload) throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        long id = createOrder(owner);[m
+[32m+[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, owner)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content(payload.formatted(catalogItemId())))[m
+[32m+[m[32m                .andExpect(status().isBadRequest());[m
+[32m+[m[32m    }[m
+[32m+[m
+     @Test[m
+[31m-    void rejectsEmptyNullAndUnknownPatchFields() throws Exception {[m
+[32m+[m[32m    void validatesNestedPatchItems() throws Exception {[m
+         String owner = bearer(7L, "USER", "access");[m
+[31m-        for (String payload : List.of("{}", "{\"status\":null}", "{\"items\":null}", "{\"items\":[]}",[m
+[31m-                "{\"status\":\"CANCELLED\",\"items\":null}",[m
+[31m-                "{\"status\":null,\"items\":[{\"itemId\":1,\"quantity\":1}]}",[m
+[31m-                "{\"status\":\"CANCELLED\",\"id\":123}")) {[m
+[31m-            mvc.perform(patch(ORDERS + "/{id}", 123).header(HttpHeaders.AUTHORIZATION, owner)[m
+[31m-                            .contentType(MediaType.APPLICATION_JSON).content(payload))[m
+[31m-                    .andExpect(status().isBadRequest());[m
+[31m-        }[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", 123).header(HttpHeaders.AUTHORIZATION, owner)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON)[m
+[32m+[m[32m                        .content("{\"items\":[{\"itemId\":0,\"quantity\":0}]}"))[m
+[32m+[m[32m                .andExpect(status().isBadRequest())[m
+[32m+[m[32m                .andExpect(jsonPath("$.errors['items[0].itemId']").exists())[m
+[32m+[m[32m                .andExpect(jsonPath("$.errors['items[0].quantity']").exists());[m
+     }[m
+ [m
+     @Test[m
+[31m-    void anotherUserCannotSeeOrderAndAdminCan() throws Exception {[m
+[32m+[m[32m    void getAndPatchReturnSameNotFoundForForeignDeletedAndMissingOrders() throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        String stranger = bearer(8L, "USER", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        long id = createOrder(owner);[m
+[32m+[m[32m        String path = ORDERS + "/" + id;[m
+[32m+[m[32m        String update = """[m
+[32m+[m[32m                {"status":"CANCELLED","items":[{"itemId":%d,"quantity":3}]}[m
+[32m+[m[32m                """.formatted(catalogItemId());[m
+[32m+[m[32m        var originalOrder = jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", id);[m
+[32m+[m[32m        var originalItems = jdbc.queryForList("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", id);[m
+[32m+[m
+[32m+[m[32m        JsonNode foreignResponse = orderNotFoundResponse(get(path), stranger, id);[m
+[32m+[m[32m        assertThat(orderNotFoundResponse(patch(path).contentType(MediaType.APPLICATION_JSON).content(update), stranger, id))[m
+[32m+[m[32m                .isEqualTo(foreignResponse);[m
+[32m+[m[32m        assertThat(jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", id)).isEqualTo(originalOrder);[m
+[32m+[m[32m        assertThat(jdbc.queryForList("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", id))[m
+[32m+[m[32m                .isEqualTo(originalItems);[m
+[32m+[m
+[32m+[m[32m        jdbc.update("UPDATE orders SET deleted = true WHERE id = ?", id);[m
+[32m+[m[32m        assertThat(orderNotFoundResponse(get(path), owner, id)).isEqualTo(foreignResponse);[m
+[32m+[m[32m        assertThat(orderNotFoundResponse(patch(path).contentType(MediaType.APPLICATION_JSON).content(update), owner, id))[m
+[32m+[m[32m                .isEqualTo(foreignResponse);[m
+[32m+[m
+[32m+[m[32m        jdbc.update("DELETE FROM orders WHERE id = ?", id);[m
+[32m+[m[32m        assertThat(orderNotFoundResponse(get(path), owner, id)).isEqualTo(foreignResponse);[m
+[32m+[m[32m        assertThat(orderNotFoundResponse(patch(path).contentType(MediaType.APPLICATION_JSON).content(update), owner, id))[m
+[32m+[m[32m                .isEqualTo(foreignResponse);[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void anotherUserCannotListOrderAndAdminCanReadIt() throws Exception {[m
+         String owner = bearer(7L, "USER", "access");[m
+         String stranger = bearer(8L, "USER", "access");[m
+         String admin = bearer(9L, "ADMIN", "access");[m
+         stubUser(owner);[m
+         long id = createOrder(owner);[m
+ [m
+[31m-        mvc.perform(get(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, stranger))[m
+[31m-                .andExpect(status().isForbidden());[m
+         mvc.perform(get(ORDERS).header(HttpHeaders.AUTHORIZATION, stranger))[m
+                 .andExpect(status().isOk())[m
+                 .andExpect(jsonPath("$.page.totalElements").value(0));[m
+[36m@@ -319,6 +422,34 @@[m [mclass OrderControllerIntegrationTest {[m
+                 .andExpect(jsonPath("$.errors['items[0].quantity']").exists());[m
+     }[m
+ [m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void rejectsUnknownCreateFieldAlongsideValidFields() throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        ObjectNode request = mapper.readValue(createBody(), ObjectNode.class);[m
+[32m+[m[32m        request.put("status", "NEW");[m
+[32m+[m
+[32m+[m[32m        mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, owner)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content(request.toString()))[m
+[32m+[m[32m                .andExpect(status().isBadRequest());[m
+[32m+[m
+[32m+[m[32m        assertThat(WIREMOCK.getAllServeEvents()).isEmpty();[m
+[32m+[m[32m        assertNoOrdersOrPositions();[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void createsOrderWhenUserServiceReturnsAdditionalProfileFields() throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        ObjectNode profile = mapper.readValue(USER, ObjectNode.class);[m
+[32m+[m[32m        profile.put("role", "USER");[m
+[32m+[m[32m        WIREMOCK.stubFor(WireMock.get(urlPathEqualTo(USERS + "/by-email"))[m
+[32m+[m[32m                .withQueryParam("email", equalTo(EMAIL))[m
+[32m+[m[32m                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(owner))[m
+[32m+[m[32m                .willReturn(okJson(profile.toString())));[m
+[32m+[m
+[32m+[m[32m        createOrder(owner);[m
+[32m+[m[32m    }[m
+[32m+[m
+     @Test[m
+     void keepsNullBuyerForAnOrderStoredWithoutSnapshot() throws Exception {[m
+         Long id = jdbc.queryForObject("""[m
+[36m@@ -344,16 +475,39 @@[m [mclass OrderControllerIntegrationTest {[m
+         assertThat(WIREMOCK.getAllServeEvents()).isEmpty();[m
+     }[m
+ [m
+[31m-    @Test[m
+[31m-    void returnsNotFoundWithoutSavingWhenBuyerProfileIsMissing() throws Exception {[m
+[32m+[m[32m    @ParameterizedTest[m
+[32m+[m[32m    @ValueSource(ints = {401, 403, 404})[m
+[32m+[m[32m    void returnsUserServiceClientErrorsWithoutRecordingCallsOrSaving(int upstreamStatus) throws Exception {[m
+         String bearer = bearer(7L, "USER", "access");[m
+         WIREMOCK.stubFor(WireMock.get(urlPathEqualTo(USERS + "/by-email"))[m
+                 .withQueryParam("email", equalTo(EMAIL))[m
+[31m-                .willReturn(aResponse().withStatus(404)));[m
+[32m+[m[32m                .willReturn(aResponse().withStatus(upstreamStatus)));[m
+[32m+[m
+[32m+[m[32m        for (int i = 0; i < 6; i++) {[m
+[32m+[m[32m            mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, bearer)[m
+[32m+[m[32m                            .contentType(MediaType.APPLICATION_JSON).content(createBody()))[m
+[32m+[m[32m                    .andExpect(status().is(upstreamStatus));[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m        assertThat(userServiceCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);[m
+[32m+[m[32m        assertThat(userServiceCircuitBreaker.getMetrics().getNumberOfBufferedCalls()).isZero();[m
+[32m+[m[32m        WIREMOCK.verify(6, getRequestedFor(urlPathEqualTo(USERS + "/by-email")));[m
+[32m+[m[32m        assertNoOrdersOrPositions();[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @ParameterizedTest[m
+[32m+[m[32m    @CsvSource({"7, USER", "9, ADMIN"})[m
+[32m+[m[32m    void returnsForbiddenWithoutSavingWhenBuyerProfileIsInactive(long callerId, String role) throws Exception {[m
+[32m+[m[32m        String bearer = bearer(callerId, role, "access");[m
+[32m+[m[32m        WIREMOCK.stubFor(WireMock.get(urlPathEqualTo(USERS + "/by-email"))[m
+[32m+[m[32m                .withQueryParam("email", equalTo(EMAIL))[m
+[32m+[m[32m                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(bearer))[m
+[32m+[m[32m                .willReturn(okJson(USER.replace("\"active\":true", "\"active\":false"))));[m
+ [m
+         mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, bearer)[m
+                         .contentType(MediaType.APPLICATION_JSON).content(createBody()))[m
+[31m-                .andExpect(status().isNotFound());[m
+[32m+[m[32m                .andExpect(status().isForbidden())[m
+[32m+[m[32m                .andExpect(jsonPath("$.detail").value("Buyer profile is inactive"));[m
+ [m
+         assertNoOrdersOrPositions();[m
+     }[m
+[36m@@ -364,22 +518,157 @@[m [mclass OrderControllerIntegrationTest {[m
+         WIREMOCK.stubFor(WireMock.get(urlPathEqualTo(USERS + "/by-email"))[m
+                 .willReturn(aResponse().withStatus(500)));[m
+ [m
+[31m-        for (int i = 0; i < 6; i++) {[m
+[32m+[m[32m        for (int i = 0; i < 5; i++) {[m
+[32m+[m[32m            assertThat(userServiceCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);[m
+             mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, bearer)[m
+                             .contentType(MediaType.APPLICATION_JSON).content(createBody()))[m
+                     .andExpect(status().isServiceUnavailable());[m
+         }[m
+ [m
+         assertThat(userServiceCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);[m
+[32m+[m[32m        assertThat(userServiceCircuitBreaker.getMetrics().getNumberOfFailedCalls()).isEqualTo(5);[m
+[32m+[m[32m        mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, bearer)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content(createBody()))[m
+[32m+[m[32m                .andExpect(status().isServiceUnavailable());[m
+[32m+[m
+         WIREMOCK.verify(5, getRequestedFor(urlPathEqualTo(USERS + "/by-email")));[m
+         assertNoOrdersOrPositions();[m
+     }[m
+ [m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void returnsServiceUnavailableAndRecordsNetworkFailure() throws Exception {[m
+[32m+[m[32m        String bearer = bearer(7L, "USER", "access");[m
+[32m+[m[32m        WIREMOCK.stubFor(WireMock.get(urlPathEqualTo(USERS + "/by-email"))[m
+[32m+[m[32m                .willReturn(aResponse().withFault(Fault.EMPTY_RESPONSE)));[m
+[32m+[m
+[32m+[m[32m        mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, bearer)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content(createBody()))[m
+[32m+[m[32m                .andExpect(status().isServiceUnavailable());[m
+[32m+[m
+[32m+[m[32m        assertThat(userServiceCircuitBreaker.getMetrics().getNumberOfFailedCalls()).isEqualTo(1);[m
+[32m+[m[32m        assertNoOrdersOrPositions();[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void paymentRefreshesEditedLinePriceAndShippingKeepsThePaidPrice() throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        String admin = bearer(9L, "ADMIN", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        long id = createOrder(owner);[m
+[32m+[m[32m        long keyboard = catalogItemId();[m
+[32m+[m[32m        long lineId = jdbc.queryForObject("SELECT id FROM order_items WHERE order_id = ?", Long.class, id);[m
+[32m+[m[32m        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("49.90");[m
+[32m+[m
+[32m+[m[32m        jdbc.update("UPDATE items SET price = 50.00 WHERE id = ?", keyboard);[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, owner)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content("""[m
+[32m+[m[32m                                {"items":[{"itemId":%d,"quantity":1}]}[m
+[32m+[m[32m                                """.formatted(keyboard)))[m
+[32m+[m[32m                .andExpect(status().isOk())[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.totalPrice").value(50))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.items[0].id").value(lineId));[m
+[32m+[m[32m        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("50.00");[m
+[32m+[m
+[32m+[m[32m        jdbc.update("UPDATE items SET price = 60.00 WHERE id = ?", keyboard);[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PAID\"}"))[m
+[32m+[m[32m                .andExpect(status().isOk())[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.status").value("PAID"))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.totalPrice").value(60))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.items[0].id").value(lineId));[m
+[32m+[m[32m        assertStoredOrderPrice(id, "PAID", "60.00");[m
+[32m+[m[32m        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("60.00");[m
+[32m+[m
+[32m+[m[32m        jdbc.update("UPDATE items SET price = 70.00 WHERE id = ?", keyboard);[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"SHIPPED\"}"))[m
+[32m+[m[32m                .andExpect(status().isOk())[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.status").value("SHIPPED"))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.totalPrice").value(60));[m
+[32m+[m[32m        assertStoredOrderPrice(id, "SHIPPED", "60.00");[m
+[32m+[m[32m        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("60.00");[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void combinedPatchPaysForTheNewCompositionAtCurrentPrices() throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        String admin = bearer(9L, "ADMIN", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        long id = createOrder(owner);[m
+[32m+[m[32m        long mouse = jdbc.queryForObject("SELECT id FROM items WHERE name = 'Mouse'", Long.class);[m
+[32m+[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content("""[m
+[32m+[m[32m                                {"status":"PAID","items":[{"itemId":%d,"quantity":3}]}[m
+[32m+[m[32m                                """.formatted(mouse)))[m
+[32m+[m[32m                .andExpect(status().isOk())[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.status").value("PAID"))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.totalPrice").value(73.5))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.items.length()").value(1))[m
+[32m+[m[32m                .andExpect(jsonPath("$.order.items[0].itemId").value(mouse));[m
+[32m+[m
+[32m+[m[32m        assertStoredOrderPrice(id, "PAID", "73.50");[m
+[32m+[m[32m        assertThat(jdbc.queryForObject("SELECT item_id FROM order_items WHERE order_id = ?", Long.class, id))[m
+[32m+[m[32m                .isEqualTo(mouse);[m
+[32m+[m[32m        assertThat(jdbc.queryForObject("SELECT unit_price FROM order_items WHERE order_id = ?", BigDecimal.class, id))[m
+[32m+[m[32m                .isEqualByComparingTo("24.50");[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @ParameterizedTest[m
+[32m+[m[32m    @ValueSource(booleans = {false, true})[m
+[32m+[m[32m    void paymentAboveTotalLimitLeavesOrderAndItsLinesUnchanged(boolean replacesItems) throws Exception {[m
+[32m+[m[32m        String owner = bearer(7L, "USER", "access");[m
+[32m+[m[32m        String admin = bearer(9L, "ADMIN", "access");[m
+[32m+[m[32m        stubUser(owner);[m
+[32m+[m[32m        long id = createOrder(owner);[m
+[32m+[m[32m        long keyboard = catalogItemId();[m
+[32m+[m[32m        long mouse = jdbc.queryForObject("SELECT id FROM items WHERE name = 'Mouse'", Long.class);[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, owner)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content("""[m
+[32m+[m[32m                                {"items":[{"itemId":%d,"quantity":201}]}[m
+[32m+[m[32m                                """.formatted(keyboard)))[m
+[32m+[m[32m                .andExpect(status().isOk());[m
+[32m+[m[32m        var originalOrder = jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", id);[m
+[32m+[m[32m        var originalItems = jdbc.queryForList("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", id);[m
+[32m+[m[32m        jdbc.update("UPDATE items SET price = 50000000.00 WHERE id = ?", keyboard);[m
+[32m+[m[32m        String payload = replacesItems ? """[m
+[32m+[m[32m                {"status":"PAID","items":[{"itemId":%d,"quantity":200},{"itemId":%d,"quantity":1}]}[m
+[32m+[m[32m                """.formatted(keyboard, mouse) : "{\"status\":\"PAID\"}";[m
+[32m+[m
+[32m+[m[32m        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)[m
+[32m+[m[32m                        .contentType(MediaType.APPLICATION_JSON).content(payload))[m
+[32m+[m[32m                .andExpect(status().isBadRequest())[m
+[32m+[m[32m                .andExpect(jsonPath("$.detail").value("Order total is too large"));[m
+[32m+[m
+[32m+[m[32m        assertThat(jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", id)).isEqualTo(originalOrder);[m
+[32m+[m[32m        assertThat(jdbc.queryForList("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", id))[m
+[32m+[m[32m                .isEqualTo(originalItems);[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    private BigDecimal storedUnitPrice(long lineId) {[m
+[32m+[m[32m        return jdbc.queryForObject("SELECT unit_price FROM order_items WHERE id = ?", BigDecimal.class, lineId);[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    private void assertStoredOrderPrice(long id, String status, String total) {[m
+[32m+[m[32m        assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE id = ?", String.class, id)).isEqualTo(status);[m
+[32m+[m[32m        assertThat(jdbc.queryForObject("SELECT total_price FROM orders WHERE id = ?", BigDecimal.class, id))[m
+[32m+[m[32m                .isEqualByComparingTo(total);[m
+[32m+[m[32m    }[m
+[32m+[m
+     private void assertNoOrdersOrPositions() {[m
+         assertThat(jdbc.queryForObject("SELECT count(*) FROM orders", Integer.class)).isZero();[m
+         assertThat(jdbc.queryForObject("SELECT count(*) FROM order_items", Integer.class)).isZero();[m
+     }[m
+ [m
+[32m+[m[32m    private JsonNode orderNotFoundResponse(MockHttpServletRequestBuilder request, String bearer, long id) throws Exception {[m
+[32m+[m[32m        var result = mvc.perform(request.header(HttpHeaders.AUTHORIZATION, bearer))[m
+[32m+[m[32m                .andExpect(status().isNotFound())[m
+[32m+[m[32m                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))[m
+[32m+[m[32m                .andExpect(jsonPath("$.detail").value("Order " + id + " not found"))[m
+[32m+[m[32m                .andReturn();[m
+[32m+[m[32m        return mapper.readTree(result.getResponse().getContentAsString());[m
+[32m+[m[32m    }[m
+[32m+[m
+     private ResultMatcher hasBuyerSnapshotAt(String pointer) {[m
+         return result -> assertThat(mapper.readTree(result.getResponse().getContentAsString()).at(pointer))[m
+                 .isEqualTo(mapper.readTree(USER));[m
+[1mdiff --git a/src/test/java/com/innowise/order_service/service/OrderServiceTest.java b/src/test/java/com/innowise/order_service/service/OrderServiceTest.java[m
+[1mindex caf7cc3..67c2a13 100644[m
+[1m--- a/src/test/java/com/innowise/order_service/service/OrderServiceTest.java[m
+[1m+++ b/src/test/java/com/innowise/order_service/service/OrderServiceTest.java[m
+[36m@@ -11,6 +11,7 @@[m [mimport com.innowise.order_service.entity.Order;[m
+ import com.innowise.order_service.entity.OrderItem;[m
+ import com.innowise.order_service.entity.OrderStatus;[m
+ import com.innowise.order_service.entity.UserSnapshot;[m
+[32m+[m[32mimport com.innowise.order_service.exception.InactiveBuyerException;[m
+ import com.innowise.order_service.mapper.OrderMapper;[m
+ import com.innowise.order_service.repository.ItemRepository;[m
+ import com.innowise.order_service.repository.OrderRepository;[m
+[36m@@ -40,8 +41,10 @@[m [mimport static org.assertj.core.api.Assertions.assertThat;[m
+ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;[m
+ import static org.mockito.ArgumentMatchers.any;[m
+ import static org.mockito.ArgumentMatchers.eq;[m
+[32m+[m[32mimport static org.mockito.Mockito.times;[m
+ import static org.mockito.Mockito.verify;[m
+ import static org.mockito.Mockito.verifyNoInteractions;[m
+[32m+[m[32mimport static org.mockito.Mockito.verifyNoMoreInteractions;[m
+ import static org.mockito.Mockito.when;[m
+ [m
+ @ExtendWith(MockitoExtension.class)[m
+[36m@@ -50,6 +53,7 @@[m [mclass OrderServiceTest {[m
+     private static final OrderPrincipal CALLER = new OrderPrincipal(7L, false, "test-token");[m
+     private static final OrderPrincipal ADMIN = new OrderPrincipal(9L, true, "admin-token");[m
+     private static final UserInfo USER = new UserInfo(7L, "Alex", "Smith", null, "alex@example.com", true);[m
+[32m+[m[32m    private static final UserInfo INACTIVE_USER = new UserInfo(7L, "Alex", "Smith", null, "alex@example.com", false);[m
+     private static final List<OrderItemRequest> ITEMS = List.of(new OrderItemRequest(1L, 2));[m
+ [m
+     @Mock[m
+[36m@@ -68,8 +72,9 @@[m [mclass OrderServiceTest {[m
+ [m
+     @BeforeEach[m
+     void setUp() {[m
+[31m-        service = new OrderService(orderRepository, itemRepository, Mappers.getMapper(OrderMapper.class),[m
+[31m-                userServiceClient, auditingHandler);[m
+[32m+[m[32m        OrderMapper mapper = Mappers.getMapper(OrderMapper.class);[m
+[32m+[m[32m        OrderWriter orderWriter = new OrderWriter(orderRepository, itemRepository, mapper);[m
+[32m+[m[32m        service = new OrderService(orderRepository, mapper, userServiceClient, orderWriter, auditingHandler);[m
+     }[m
+ [m
+     @Test[m
+[36m@@ -99,6 +104,38 @@[m [mclass OrderServiceTest {[m
+         verifyNoInteractions(orderRepository);[m
+     }[m
+ [m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void createRejectsAnotherUsersProfileBeforeAccessingRepositories() {[m
+[32m+[m[32m        OrderPrincipal stranger = new OrderPrincipal(8L, false, "other-token");[m
+[32m+[m[32m        when(userServiceClient.getByEmail(USER.email(), stranger.token())).thenReturn(USER);[m
+[32m+[m[32m        CreateOrderRequest request = new CreateOrderRequest(USER.email(), ITEMS);[m
+[32m+[m
+[32m+[m[32m        assertThatExceptionOfType(ResponseStatusException.class)[m
+[32m+[m[32m                .isThrownBy(() -> service.create(request, stranger))[m
+[32m+[m[32m                .satisfies(ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));[m
+[32m+[m[32m        verifyNoInteractions(itemRepository, orderRepository);[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void createRejectsInactiveBuyerWhenCalledByOwner() {[m
+[32m+[m[32m        when(userServiceClient.getByEmail(INACTIVE_USER.email(), CALLER.token())).thenReturn(INACTIVE_USER);[m
+[32m+[m[32m        CreateOrderRequest request = new CreateOrderRequest(INACTIVE_USER.email(), ITEMS);[m
+[32m+[m
+[32m+[m[32m        assertThatExceptionOfType(InactiveBuyerException.class)[m
+[32m+[m[32m                .isThrownBy(() -> service.create(request, CALLER));[m
+[32m+[m[32m        verifyNoInteractions(itemRepository, orderRepository);[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void createRejectsInactiveBuyerWhenCalledByAdmin() {[m
+[32m+[m[32m        when(userServiceClient.getByEmail(INACTIVE_USER.email(), ADMIN.token())).thenReturn(INACTIVE_USER);[m
+[32m+[m[32m        CreateOrderRequest request = new CreateOrderRequest(INACTIVE_USER.email(), ITEMS);[m
+[32m+[m
+[32m+[m[32m        assertThatExceptionOfType(InactiveBuyerException.class)[m
+[32m+[m[32m                .isThrownBy(() -> service.create(request, ADMIN));[m
+[32m+[m[32m        verifyNoInteractions(itemRepository, orderRepository);[m
+[32m+[m[32m    }[m
+[32m+[m
+     @Test[m
+     void getByIdReturnsSavedSnapshot() {[m
+         when(orderRepository.findById(1L)).thenReturn(Optional.of(order()));[m
+[36m@@ -108,13 +145,16 @@[m [mclass OrderServiceTest {[m
+     }[m
+ [m
+     @Test[m
+[31m-    void getByIdRejectsAnotherUsersOrder() {[m
+[31m-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order()));[m
+[32m+[m[32m    void getByIdReturnsSameNotFoundForAnotherUsersOrderAndMissingOrder() {[m
+[32m+[m[32m        when(orderRepository.findById(1L)).thenReturn(Optional.of(order())).thenReturn(Optional.empty());[m
+         OrderPrincipal stranger = new OrderPrincipal(8L, false, "other-token");[m
+ [m
+         assertThatExceptionOfType(ResponseStatusException.class)[m
+                 .isThrownBy(() -> service.getById(1L, stranger))[m
+[31m-                .satisfies(ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));[m
+[32m+[m[32m                .satisfies(this::assertOrderNotFound);[m
+[32m+[m[32m        assertThatExceptionOfType(ResponseStatusException.class)[m
+[32m+[m[32m                .isThrownBy(() -> service.getById(1L, stranger))[m
+[32m+[m[32m                .satisfies(this::assertOrderNotFound);[m
+         verifyNoInteractions(userServiceClient);[m
+     }[m
+ [m
+[36m@@ -198,6 +238,28 @@[m [mclass OrderServiceTest {[m
+         verifyNoInteractions(userServiceClient);[m
+     }[m
+ [m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    void updateReturnsSameNotFoundForAnotherUsersOrderAndMissingOrder() {[m
+[32m+[m[32m        Order order = order();[m
+[32m+[m[32m        order.setTotalPrice(new BigDecimal("12.50"));[m
+[32m+[m[32m        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order)).thenReturn(Optional.empty());[m
+[32m+[m[32m        OrderPrincipal stranger = new OrderPrincipal(8L, false, "other-token");[m
+[32m+[m[32m        UpdateOrderRequest request = new UpdateOrderRequest(OrderStatus.CANCELLED, ITEMS);[m
+[32m+[m
+[32m+[m[32m        assertThatExceptionOfType(ResponseStatusException.class)[m
+[32m+[m[32m                .isThrownBy(() -> service.update(1L, request, stranger))[m
+[32m+[m[32m                .satisfies(this::assertOrderNotFound);[m
+[32m+[m[32m        assertThatExceptionOfType(ResponseStatusException.class)[m
+[32m+[m[32m                .isThrownBy(() -> service.update(1L, request, stranger))[m
+[32m+[m[32m                .satisfies(this::assertOrderNotFound);[m
+[32m+[m[32m        assertThat(order.getStatus()).isEqualTo(OrderStatus.NEW);[m
+[32m+[m[32m        assertThat(order.getTotalPrice()).isEqualByComparingTo("12.50");[m
+[32m+[m[32m        assertThat(order.getItems()).isEmpty();[m
+[32m+[m[32m        verify(orderRepository, times(2)).findByIdForUpdate(1L);[m
+[32m+[m[32m        verifyNoMoreInteractions(orderRepository);[m
+[32m+[m[32m        verifyNoInteractions(itemRepository, auditingHandler);[m
+[32m+[m[32m    }[m
+[32m+[m
+     @Test[m
+     void rejectsItemsWhenStatusTransitionIsForbiddenForOwner() {[m
+         Order order = order();[m
+[36m@@ -242,6 +304,11 @@[m [mclass OrderServiceTest {[m
+                 .satisfies(ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));[m
+     }[m
+ [m
+[32m+[m[32m    private void assertOrderNotFound(ResponseStatusException ex) {[m
+[32m+[m[32m        assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);[m
+[32m+[m[32m        assertThat(ex.getReason()).isEqualTo("Order 1 not found");[m
+[32m+[m[32m    }[m
+[32m+[m
+     private Item item() {[m
+         Item item = new Item();[m
+         ReflectionTestUtils.setField(item, "id", 1L);[m
