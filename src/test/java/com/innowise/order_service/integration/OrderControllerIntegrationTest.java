@@ -2,6 +2,8 @@ package com.innowise.order_service.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.innowise.order_service.event.CreatePaymentEvent;
+import com.innowise.order_service.service.OrderPaymentService;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -43,6 +45,7 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -62,7 +65,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.kafka.listener.auto-startup=false")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class OrderControllerIntegrationTest {
@@ -82,6 +85,9 @@ class OrderControllerIntegrationTest {
 
     @Autowired
     private MockMvc mvc;
+
+    @Autowired
+    private OrderPaymentService payments;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -315,10 +321,8 @@ class OrderControllerIntegrationTest {
 
         mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PAID\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.order.status").value("PAID"))
-                .andExpect(jsonPath("$.order.totalPrice").value(99.8))
-                .andExpect(hasBuyerSnapshotAt("/user"));
+                .andExpect(status().isConflict());
+        payOrder(id, owner);
         assertThat(jdbc.queryForList("SELECT id, item_id, quantity FROM order_items WHERE order_id = ?", id))
                 .isEqualTo(originalItems);
 
@@ -613,7 +617,7 @@ class OrderControllerIntegrationTest {
     }
 
     @Test
-    void paymentRefreshesEditedLinePriceAndShippingKeepsThePaidPrice() throws Exception {
+    void paymentAndShippingKeepTheStoredOrderPrice() throws Exception {
         String owner = bearer(7L, "USER", "access");
         String admin = bearer(9L, "ADMIN", "access");
         stubUser(owner);
@@ -633,27 +637,22 @@ class OrderControllerIntegrationTest {
         assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("50.00");
 
         jdbc.update("UPDATE items SET price = 60.00 WHERE id = ?", keyboard);
-        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PAID\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.order.status").value("PAID"))
-                .andExpect(jsonPath("$.order.totalPrice").value(60))
-                .andExpect(jsonPath("$.order.items[0].id").value(lineId));
-        assertStoredOrderPrice(id, "PAID", "60.00");
-        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("60.00");
+        payOrder(id, owner);
+        assertStoredOrderPrice(id, "PAID", "50.00");
+        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("50.00");
 
         jdbc.update("UPDATE items SET price = 70.00 WHERE id = ?", keyboard);
         mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"SHIPPED\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order.status").value("SHIPPED"))
-                .andExpect(jsonPath("$.order.totalPrice").value(60));
-        assertStoredOrderPrice(id, "SHIPPED", "60.00");
-        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("60.00");
+                .andExpect(jsonPath("$.order.totalPrice").value(50));
+        assertStoredOrderPrice(id, "SHIPPED", "50.00");
+        assertThat(storedUnitPrice(lineId)).isEqualByComparingTo("50.00");
     }
 
     @Test
-    void combinedPatchPaysForTheNewCompositionAtCurrentPrices() throws Exception {
+    void editedCompositionIsPaidAtStoredPrices() throws Exception {
         String owner = bearer(7L, "USER", "access");
         String admin = bearer(9L, "ADMIN", "access");
         stubUser(owner);
@@ -662,14 +661,15 @@ class OrderControllerIntegrationTest {
 
         mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content("""
-                                {"status":"PAID","items":[{"itemId":%d,"quantity":3}]}
+                                {"items":[{"itemId":%d,"quantity":3}]}
                                 """.formatted(mouse)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.order.status").value("PAID"))
+                .andExpect(jsonPath("$.order.status").value("NEW"))
                 .andExpect(jsonPath("$.order.totalPrice").value(73.5))
                 .andExpect(jsonPath("$.order.items.length()").value(1))
                 .andExpect(jsonPath("$.order.items[0].itemId").value(mouse));
 
+        payOrder(id, owner);
         assertStoredOrderPrice(id, "PAID", "73.50");
         assertThat(jdbc.queryForObject("SELECT item_id FROM order_items WHERE order_id = ?", Long.class, id))
                 .isEqualTo(mouse);
@@ -677,35 +677,36 @@ class OrderControllerIntegrationTest {
                 .isEqualByComparingTo("24.50");
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void paymentAboveTotalLimitLeavesOrderAndItsLinesUnchanged(boolean replacesItems) throws Exception {
+    @Test
+    void editAboveTotalLimitLeavesOrderAndItsLinesUnchanged() throws Exception {
         String owner = bearer(7L, "USER", "access");
-        String admin = bearer(9L, "ADMIN", "access");
         stubUser(owner);
         long id = createOrder(owner);
         long keyboard = catalogItemId();
-        long mouse = jdbc.queryForObject("SELECT id FROM items WHERE name = 'Mouse'", Long.class);
         mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, owner)
-                        .contentType(MediaType.APPLICATION_JSON).content("""
-                                {"items":[{"itemId":%d,"quantity":201}]}
-                                """.formatted(keyboard)))
+                        .contentType(MediaType.APPLICATION_JSON).content(
+                                "{\"items\":[{\"itemId\":" + keyboard + ",\"quantity\":201}]}"))
                 .andExpect(status().isOk());
         var originalOrder = jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", id);
         var originalItems = jdbc.queryForList("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", id);
         jdbc.update("UPDATE items SET price = 50000000.00 WHERE id = ?", keyboard);
-        String payload = replacesItems ? """
-                {"status":"PAID","items":[{"itemId":%d,"quantity":200},{"itemId":%d,"quantity":1}]}
-                """.formatted(keyboard, mouse) : "{\"status\":\"PAID\"}";
-
-        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, admin)
-                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+        mvc.perform(patch(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(
+                                "{\"items\":[{\"itemId\":" + keyboard + ",\"quantity\":201}]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("Order total is too large"));
-
         assertThat(jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", id)).isEqualTo(originalOrder);
         assertThat(jdbc.queryForList("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", id))
                 .isEqualTo(originalItems);
+    }
+
+    private void payOrder(long id, String token) throws Exception {
+        String body = mvc.perform(get(ORDERS + "/{id}", id).header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        JsonNode order = mapper.readTree(body).get("order");
+        payments.applyResult(new CreatePaymentEvent(UUID.randomUUID(), "CREATE_PAYMENT", UUID.randomUUID().toString(),
+                id, order.get("userId").asLong(), "SUCCESS", order.get("totalPrice").decimalValue(),
+                order.get("paymentRevision").asLong(), Instant.now(), 1));
     }
 
     private BigDecimal storedUnitPrice(long lineId) {

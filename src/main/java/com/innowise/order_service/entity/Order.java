@@ -47,6 +47,17 @@ public class Order extends BaseEntity {
     @Column(nullable = false, length = 20)
     private OrderStatus status = OrderStatus.NEW;
 
+    @Column(name = "accepted_payment_id")
+    private String acceptedPaymentId;
+
+    @Column(nullable = false)
+    private long paymentRevision;
+
+    public void acceptPayment(String paymentId) {
+        acceptedPaymentId = paymentId;
+        status = OrderStatus.PAID;
+    }
+
     @Setter
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal totalPrice;
@@ -87,6 +98,7 @@ public class Order extends BaseEntity {
             }
         }
         items.removeIf(item -> !retained.contains(item));
+        paymentRevision++;
     }
 
     public void markDeleted() {

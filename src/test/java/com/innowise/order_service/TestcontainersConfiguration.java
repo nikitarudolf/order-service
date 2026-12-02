@@ -8,6 +8,12 @@ import org.testcontainers.utility.DockerImageName;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
+    @Bean
+    @ServiceConnection
+    org.testcontainers.kafka.KafkaContainer kafkaContainer() {
+        return new org.testcontainers.kafka.KafkaContainer("apache/kafka-native:3.8.0");
+    }
+
 
 	@Bean
 	@ServiceConnection

@@ -10,7 +10,7 @@ import io.jsonwebtoken.Jwts;
 import java.util.Base64;
 
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest
+@SpringBootTest(properties = "spring.kafka.listener.auto-startup=false")
 class OrderServiceApplicationTests {
 
 	@DynamicPropertySource

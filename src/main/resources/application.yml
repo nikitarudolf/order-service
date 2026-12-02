@@ -6,6 +6,21 @@ spring:
     name: order-service
   profiles:
     default: local
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: order-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        "[max.block.ms]": 10000
+        "[request.timeout.ms]": 10000
+        "[delivery.timeout.ms]": 30000
   jackson:
     deserialization:
       fail-on-unknown-properties: true
@@ -44,3 +59,8 @@ resilience4j:
         permitted-number-of-calls-in-half-open-state: ${USER_SERVICE_CB_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE:2}
         ignore-exceptions:
           - org.springframework.web.client.HttpClientErrorException
+
+app:
+  kafka:
+    topics:
+      create-payment: ${CREATE_PAYMENT_TOPIC:create-payment}

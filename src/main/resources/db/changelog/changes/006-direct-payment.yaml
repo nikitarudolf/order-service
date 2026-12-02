@@ -1,0 +1,21 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-direct-payment
+      author: order-service
+      changes:
+        - addColumn:
+            tableName: orders
+            columns:
+              - column:
+                  name: accepted_payment_id
+                  type: VARCHAR(255)
+              - column:
+                  name: payment_revision
+                  type: BIGINT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: |
+              ALTER TABLE orders ADD CONSTRAINT chk_orders_direct_payment_status
+                  CHECK (status IN ('NEW', 'PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED'));
