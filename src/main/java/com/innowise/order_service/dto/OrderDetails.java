@@ -11,6 +11,7 @@ public record OrderDetails(
         Long userId,
         OrderStatus status,
         BigDecimal totalPrice,
+        long paymentRevision,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
         List<OrderItemResponse> items

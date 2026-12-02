@@ -19,7 +19,6 @@ import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 @Service
 @RequiredArgsConstructor
@@ -44,17 +43,8 @@ public class OrderWriter {
                 .map(request -> orderMapper.toEntity(request, requireItem(itemsById, request.itemId())))
                 .toList();
 
-        BigDecimal total = calculateTotal(items, OrderItem::getUnitPrice);
+        BigDecimal total = calculateTotal(items);
         order.updateItems(items);
-        order.setTotalPrice(total);
-    }
-
-    void refreshPrices(Order order) {
-        List<OrderItem> items = order.getItems();
-        Map<Long, Item> itemsById = loadCatalogItems(items.stream().map(line -> line.getItem().getId()).toList());
-        Function<OrderItem, BigDecimal> catalogPrice = line -> requireItem(itemsById, line.getItem().getId()).getPrice();
-        BigDecimal total = calculateTotal(items, catalogPrice);
-        items.forEach(line -> line.setUnitPrice(catalogPrice.apply(line)));
         order.setTotalPrice(total);
     }
 
@@ -74,9 +64,9 @@ public class OrderWriter {
         return item;
     }
 
-    private BigDecimal calculateTotal(List<OrderItem> items, Function<OrderItem, BigDecimal> unitPrice) {
+    private BigDecimal calculateTotal(List<OrderItem> items) {
         BigDecimal total = items.stream()
-                .map(line -> unitPrice.apply(line).multiply(BigDecimal.valueOf(line.getQuantity())))
+                .map(line -> line.getUnitPrice().multiply(BigDecimal.valueOf(line.getQuantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (total.compareTo(TOTAL_PRICE_LIMIT) >= 0) {
             throw new OrderValidationException("Order total is too large");

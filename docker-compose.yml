@@ -9,9 +9,14 @@ services:
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      CREATE_PAYMENT_TOPIC: ${CREATE_PAYMENT_TOPIC:-create-payment}
       USER_SERVICE_URL: ${USER_SERVICE_URL:-http://host.docker.internal:8080}
     ports:
       - "8083:8083"
+    networks:
+      - default
+      - payment
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,3 +38,7 @@ services:
 
 volumes:
   order-db-data:
+networks:
+  payment:
+    external: true
+    name: payment-service_default

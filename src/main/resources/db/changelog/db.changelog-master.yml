@@ -9,6 +9,5 @@ databaseChangeLog:
       file: db/changelog/changes/004-insert-items.yaml
   - include:
       file: db/changelog/changes/005-add-order-item-unit-price.yaml
-
-
-
+  - include:
+      file: db/changelog/changes/006-direct-payment.yaml

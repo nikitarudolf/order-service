@@ -244,7 +244,8 @@ class OrderServiceTest {
 
     @ParameterizedTest(name = "{0} → {1}")
     @CsvSource({
-            "NEW, PAID, true",
+            "NEW, PAID, false",
+            "NEW, CANCELLED, true",
             "PAID, SHIPPED, true",
             "SHIPPED, DELIVERED, true",
             "DELIVERED, CANCELLED, false",
@@ -261,9 +262,6 @@ class OrderServiceTest {
         order.updateItems(List.of(line));
         order.setTotalPrice(catalogItem.getPrice());
         when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
-        if (current == OrderStatus.NEW) {
-            when(itemRepository.findAllById(List.of(catalogItem.getId()))).thenReturn(List.of(catalogItem));
-        }
         UpdateOrderRequest request = new UpdateOrderRequest(target, null);
 
         if (allowed) {

@@ -94,8 +94,6 @@ public class OrderService {
         validateUpdate(order.getStatus(), status, items != null, caller);
         if (items != null) {
             orderWriter.setItems(order, items);
-        } else if (status == OrderStatus.PAID) {
-            orderWriter.refreshPrices(order);
         }
         if (status != null) {
             order.setStatus(status);
@@ -110,7 +108,9 @@ public class OrderService {
         if (!caller.admin()) {
             throw new OrderAccessDeniedException("Only an administrator can delete an order");
         }
-        findForUpdate(id, caller).markDeleted();
+        Order order = findForUpdate(id, caller);
+
+        order.markDeleted();
     }
 
     private Order findForUpdate(Long id, OrderPrincipal caller) {
@@ -139,7 +139,7 @@ public class OrderService {
             return;
         }
         boolean allowed = switch (current) {
-            case NEW -> target == OrderStatus.PAID || target == OrderStatus.CANCELLED;
+            case NEW -> target == OrderStatus.CANCELLED;
             case PAID -> target == OrderStatus.SHIPPED;
             case SHIPPED -> target == OrderStatus.DELIVERED;
             case DELIVERED, CANCELLED -> false;
